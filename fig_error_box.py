@@ -30,7 +30,7 @@ SPLIT_LINESTYLES = {
     "validation": "--",
     "test": ":",
 }
-SPLIT_OFFSETS = (-0.23, 0.0, 0.23)
+SPLIT_OFFSETS = (-0.3, 0.0, 0.3)
 OUTPUT_PATH = ROOT / "figs" / "mean_directional_log10_mae_boxplots.png"
 MODEL_COLORS = {
     model: plt.get_cmap("tab10")(index)
@@ -101,7 +101,7 @@ def _plot_scenario(axis, scenario: str, model_errors: dict) -> None:
             axis.boxplot(
                 [errors],
                 positions=[model_index + SPLIT_OFFSETS[split_index]],
-                widths=0.24,
+                widths=0.2,
                 patch_artist=True,
                 showfliers=False,
                 manage_ticks=False,
@@ -119,6 +119,7 @@ def _plot_scenario(axis, scenario: str, model_errors: dict) -> None:
     axis.set_title(scenario[0].upper() + scenario[1:])
     axis.set_xticks([])
     axis.set_xlim(-0.55, len(MODELS) - 0.45)
+    axis.set_ylim(0, 1)
     axis.grid(axis="y", linestyle=":", alpha=0.6)
     axis.set_xlabel("Model")
     axis.spines[["top", "right"]].set_visible(False)
@@ -156,7 +157,7 @@ def main() -> None:
     ]
     fig.legend(
         handles=model_handles,
-        title="Model",
+        title="",
         loc="upper center",
         bbox_to_anchor=(0.5, 0.93),
         ncol=len(MODELS),
@@ -177,7 +178,7 @@ def main() -> None:
         handles=split_handles,
         title="Dataset split",
         loc="upper right",
-        bbox_to_anchor=(0.99, 0.93),
+        bbox_to_anchor=(0.99, 0.76),
         ncol=len(SPLITS),
         frameon=True,
         edgecolor="black",
