@@ -20,7 +20,7 @@ POROSITY_BIN_COUNT = 8
 PNM_PHASE = "ice"
 PREDICTION_MODEL = "convit3d"
 
-SCATTER_FIGSIZE = (16, 8)
+SCATTER_FIGSIZE = (12, 4)
 SCATTER_SIZE = 24
 SCATTER_COLOR = "#4C78A8"
 SCATTER_EDGE_COLOR = "black"
@@ -47,6 +47,11 @@ UMAP_FEATURES = (
 )
 UMAP_RANDOM_STATE = 42
 UMAP_OUTPUT_FILENAME = "umap_microstructural_features_scenario-I.png"
+UMAP_PANEL_TITLES = (
+    "(a) Ground truth",
+    "(b) Scenario II",
+    "(c) Scenario III",
+)
 
 SCATTER_PANELS = (
     {
@@ -230,11 +235,20 @@ def _read_umap_data(path: Path) -> pd.DataFrame:
         path,
         sheet_name="Predictions",
         usecols=[
+            "vti_file_name",
             "dataset_split",
             *feature_columns,
             *FEM_PERMEABILITY_COLUMNS,
         ],
     )
+    sample_names = data["vti_file_name"]
+    if sample_names.isna().any():
+        raise ValueError(f"Missing vti_file_name values in {path}.")
+    data["vti_file_name"] = sample_names.astype(str).str.strip()
+    if data["vti_file_name"].eq("").any() or data["vti_file_name"].duplicated().any():
+        raise ValueError(
+            f"vti_file_name values must be non-empty and unique in {path}."
+        )
     feature_values = data.loc[:, feature_columns].apply(
         pd.to_numeric, errors="coerce"
     )
@@ -271,6 +285,25 @@ def _read_umap_data(path: Path) -> pd.DataFrame:
     return data
 
 
+def _align_umap_data_to_reference(
+    data: pd.DataFrame, reference_sample_names: np.ndarray, scenario: str
+) -> pd.DataFrame:
+    indexed_data = data.set_index("vti_file_name")
+    if not indexed_data.index.is_unique:
+        raise ValueError(f"Sample IDs in {scenario} must be unique.")
+    sample_names = indexed_data.index
+    reference_names = set(reference_sample_names)
+    scenario_names = set(sample_names)
+    if reference_names != scenario_names:
+        missing_names = sorted(reference_names - scenario_names)
+        extra_names = sorted(scenario_names - reference_names)
+        raise ValueError(
+            f"Sample IDs in {scenario} do not match the reference scenario; "
+            f"missing={missing_names[:5]}, extra={extra_names[:5]}."
+        )
+    return indexed_data.loc[reference_sample_names].reset_index()
+
+
 def _mean_directional_log_permeability(data: pd.DataFrame) -> np.ndarray:
     permeability_values = data.loc[
         :, FEM_PERMEABILITY_COLUMNS
@@ -293,26 +326,36 @@ def _plot_feature_umap(scenario_data: dict[str, pd.DataFrame]) -> None:
         ) from error
 
     feature_columns = [column for column, _ in UMAP_FEATURES]
-    embeddings = {}
-    for scenario in SCENARIOS:
-        data = scenario_data[scenario]
-        if len(data) < 3:
-            raise ValueError(
-                f"At least three samples are required for {scenario} UMAP."
-            )
-        feature_values = data.loc[:, feature_columns].to_numpy(dtype=float)
-        scaled_features = StandardScaler().fit_transform(feature_values)
-        embeddings[scenario] = umap.UMAP(
-            n_components=2,
-            n_neighbors=min(15, len(data) - 1),
-            min_dist=0.1,
-            random_state=UMAP_RANDOM_STATE,
-        ).fit_transform(scaled_features)
+    reference_data = scenario_data[UMAP_SCENARIO]
+    if len(reference_data) < 3:
+        raise ValueError(
+            f"At least three samples are required for {UMAP_SCENARIO} UMAP."
+        )
+    reference_sample_names = reference_data["vti_file_name"].to_numpy()
+    feature_values = reference_data.loc[:, feature_columns].to_numpy(dtype=float)
+    scaled_features = StandardScaler().fit_transform(feature_values)
+    embedding = umap.UMAP(
+        n_components=2,
+        n_neighbors=min(15, len(reference_data) - 1),
+        min_dist=0.1,
+        random_state=UMAP_RANDOM_STATE,
+    ).fit_transform(scaled_features)
 
-    fig, axes = plt.subplots(1, 3, figsize=(24, 8))
-    for axis, scenario in zip(axes, SCENARIOS):
-        data = scenario_data[scenario]
-        embedding = embeddings[scenario]
+    fig, axes = plt.subplots(1, 3, figsize=(14, 4))
+    fig.subplots_adjust(top=0.78)
+    first_axis_position = axes[0].get_position()
+    colorbar_axis = fig.add_axes(
+        [
+            first_axis_position.x0,
+            first_axis_position.y1 + 0.17,
+            first_axis_position.width,
+            0.025,
+        ]
+    )
+    for axis, scenario, title in zip(axes, SCENARIOS, UMAP_PANEL_TITLES):
+        data = _align_umap_data_to_reference(
+            scenario_data[scenario], reference_sample_names, scenario
+        )
         if scenario == UMAP_SCENARIO:
             points = axis.scatter(
                 embedding[:, 0],
@@ -323,8 +366,13 @@ def _plot_feature_umap(scenario_data: dict[str, pd.DataFrame]) -> None:
                 alpha=0.85,
                 linewidths=0,
             )
-            colorbar = fig.colorbar(points, ax=axis, pad=0.02)
-            colorbar.set_label("Mean directional log10 FEM permeability")
+            colorbar = fig.colorbar(
+                points,
+                cax=colorbar_axis,
+                orientation="horizontal",
+            )
+            colorbar.ax.xaxis.set_label_position("top")
+            colorbar.set_label("Mean directional log10(k)")
         else:
             for split, label, color in zip(
                 SPLITS, SPLIT_LABELS, SPLIT_COLORS
@@ -337,12 +385,12 @@ def _plot_feature_umap(scenario_data: dict[str, pd.DataFrame]) -> None:
                     label=label,
                     s=14,
                     alpha=0.85,
-                    linewidths=0,
+                    linewidths=1,
                 )
         axis.set_xlabel("UMAP 1")
         axis.set_ylabel("UMAP 2")
-        axis.set_title(scenario[0].upper() + scenario[1:])
-        axis.grid(linestyle="--", alpha=0.2)
+        axis.set_title(title)
+        axis.grid(linestyle="--", alpha=0.5, color="black")
         axis.spines[["top", "right"]].set_visible(False)
 
     handles, labels = axes[1].get_legend_handles_labels()
@@ -350,12 +398,13 @@ def _plot_feature_umap(scenario_data: dict[str, pd.DataFrame]) -> None:
         handles,
         labels,
         title="Dataset split",
-        loc="lower center",
+        loc="upper center",
         ncol=len(SPLITS),
-        frameon=False,
+        frameon=True,
+        bbox_to_anchor=(0.6, 1)
     )
-    fig.suptitle("Microstructural feature UMAPs", y=0.99)
-    fig.tight_layout(rect=(0, 0.06, 1, 0.95))
+    #fig.suptitle("Microstructural feature UMAPs", y=0.99)
+    #fig.tight_layout()
 
     output_path = ROOT / "figs" / UMAP_OUTPUT_FILENAME
     output_path.parent.mkdir(parents=True, exist_ok=True)
