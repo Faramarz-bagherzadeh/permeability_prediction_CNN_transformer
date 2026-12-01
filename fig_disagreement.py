@@ -10,6 +10,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from prediction_plot_utils import filter_predictions_by_depth
+
 
 ROOT = Path(__file__).resolve().parent
 SCENARIOS = ("scenario-I", "scenario-II", "scenario-III")
@@ -34,8 +36,14 @@ def _read_predictions(path: Path) -> dict[str, pd.DataFrame]:
     data = pd.read_excel(
         path,
         sheet_name="Predictions",
-        usecols=["dataset_split", SAMPLE_COLUMN, *PREDICTION_COLUMNS],
+        usecols=[
+            "dataset_split",
+            SAMPLE_COLUMN,
+            "depth",
+            *PREDICTION_COLUMNS,
+        ],
     )
+    data = filter_predictions_by_depth(data, path)
     if data["dataset_split"].isna().any():
         raise ValueError(f"Missing dataset_split values in {path}.")
     data["dataset_split"] = (

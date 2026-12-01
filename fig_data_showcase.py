@@ -10,6 +10,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from prediction_plot_utils import filter_predictions_by_depth
+
 
 ROOT = Path(__file__).resolve().parent
 SCENARIOS = ("scenario-I", "scenario-II", "scenario-III")
@@ -130,8 +132,9 @@ def _read_predictions(path: Path) -> pd.DataFrame:
     predictions = pd.read_excel(
         path,
         sheet_name="Predictions",
-        usecols=["dataset_split", "porosity"],
+        usecols=["dataset_split", "porosity", "depth"],
     )
+    predictions = filter_predictions_by_depth(predictions, path)
     split_names = predictions["dataset_split"]
     if split_names.isna().any():
         raise ValueError(f"Missing dataset_split values in {path}.")
@@ -155,7 +158,7 @@ def _read_predictions(path: Path) -> pd.DataFrame:
 
 def _read_scenario_feature_data() -> pd.DataFrame:
     prediction_path = _prediction_file("scenario-I")
-    columns = ["porosity"]
+    columns = ["porosity", "depth"]
     columns.extend(
         column
         for panel in SCATTER_PANELS
@@ -165,6 +168,7 @@ def _read_scenario_feature_data() -> pd.DataFrame:
     data = pd.read_excel(
         prediction_path, sheet_name="Predictions", usecols=columns
     )
+    data = filter_predictions_by_depth(data, prediction_path)
     data["porosity"] = pd.to_numeric(data["porosity"], errors="coerce")
     if not np.isfinite(data["porosity"].to_numpy(dtype=float)).all():
         raise ValueError(f"Missing or non-finite porosity values in {prediction_path}.")

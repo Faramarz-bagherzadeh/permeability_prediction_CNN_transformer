@@ -13,6 +13,8 @@ import pandas as pd
 from matplotlib.axes import Axes
 from matplotlib.lines import Line2D
 
+from prediction_plot_utils import filter_predictions_by_depth
+
 
 ROOT = Path(__file__).resolve().parent
 SCENARIOS = ("scenario-I", "scenario-II", "scenario-III")
@@ -173,10 +175,16 @@ def _read_predictions(
             f"predicted_fem_permeability_{direction}_m2",
         )
     ]
-    required_columns = ["dataset_split", *feature_columns, *permeability_columns]
+    required_columns = [
+        "dataset_split",
+        "depth",
+        *feature_columns,
+        *permeability_columns,
+    ]
     data = pd.read_excel(
         path, sheet_name="Predictions", usecols=required_columns
     )
+    data = filter_predictions_by_depth(data, path)
     split_names = data["dataset_split"]
     if split_names.isna().any():
         raise ValueError(f"Missing dataset_split values in {path}.")

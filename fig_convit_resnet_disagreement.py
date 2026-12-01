@@ -10,6 +10,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from prediction_plot_utils import filter_predictions_by_depth
+
 
 ROOT = Path(__file__).resolve().parent
 SCENARIOS = ("scenario-I", "scenario-II", "scenario-III")
@@ -41,10 +43,12 @@ def _read_test_predictions(path: Path, model: str) -> pd.DataFrame:
         "dataset_split",
         SAMPLE_COLUMN,
         "porosity",
+        "depth",
         *(feature for feature, _ in FEATURE_PANELS),
         *PREDICTION_COLUMNS[model],
     ]
     data = pd.read_excel(path, sheet_name="Predictions", usecols=columns)
+    data = filter_predictions_by_depth(data, path)
     if data["dataset_split"].isna().any():
         raise ValueError(f"Missing dataset_split values in {path}.")
     data["dataset_split"] = (
@@ -120,6 +124,7 @@ def _scenario_prediction_difference(scenario: str) -> pd.DataFrame:
     resnet = resnet.loc[convit.index]
 
     shared_columns = [
+        "depth",
         "porosity",
         *(feature for feature, _ in FEATURE_PANELS),
     ]

@@ -11,6 +11,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from prediction_plot_utils import filter_predictions_by_depth
+
 
 ROOT = Path(__file__).resolve().parent
 SCENARIOS = ("scenario-I", "scenario-II", "scenario-III")
@@ -83,10 +85,12 @@ def _read_umap_data(path: Path) -> pd.DataFrame:
         usecols=[
             "vti_file_name",
             "dataset_split",
+            "depth",
             *feature_columns,
             *FEM_PERMEABILITY_COLUMNS,
         ],
     )
+    data = filter_predictions_by_depth(data, path)
     sample_names = data["vti_file_name"]
     if sample_names.isna().any():
         raise ValueError(f"Missing vti_file_name values in {path}.")
@@ -195,19 +199,31 @@ def _robust_color_limits(values: np.ndarray) -> tuple[float, float]:
     return float(lower), float(upper)
 
 
+def _prediction_error_color_limits(
+    scenario_predictions: dict[str, np.ndarray],
+) -> tuple[float, float]:
+    error_values = np.concatenate(
+        [
+            scenario_predictions[model]
+            for model, _ in UMAP_TEST_ERROR_MODELS
+        ]
+    )
+    return _robust_color_limits(error_values)
+
+
 def _select_convit_error_annotation_indices(
     coordinates: np.ndarray, errors: np.ndarray
 ) -> tuple[int, int]:
     below_threshold = np.flatnonzero(
-        (coordinates[:, 1] < -5) & (errors < 0.15)
+        (coordinates[:, 1] <2.5) & (coordinates[:, 0] > 13) & (errors < 0.1)
     )
     above_threshold = np.flatnonzero(
-        (coordinates[:, 1] < -5.5) & (errors > 0.4)
+        (coordinates[:, 1] < -4) & (errors > 0.45)
     )
     if below_threshold.size == 0 or above_threshold.size == 0:
         raise ValueError(
             "Scenario-II ConViT test data must include points with UMAP 2 "
-            "< -5 and directional mean MAE log10(k) below 0.15 and above 0.4."
+            "< -2 and directional mean MAE log10(k) below 0.5 and above 0.4."
         )
     low_error_index = below_threshold[
         np.argmax(coordinates[below_threshold, 1])
@@ -222,10 +238,10 @@ def _select_resnet_error_annotation_indices(
     coordinates: np.ndarray, errors: np.ndarray
 ) -> tuple[int, int]:
     below_threshold = np.flatnonzero(
-        (coordinates[:, 0] < -8) & (errors < 0.3)
+        (coordinates[:, 1] < 2) & (errors < 0.2)
     )
     above_threshold = np.flatnonzero(
-        (coordinates[:, 0] < -7) & (errors > 0.5)
+        (coordinates[:, 1] < -2) & (errors > 0.5)
     )
     if below_threshold.size == 0 or above_threshold.size == 0:
         raise ValueError(
@@ -263,10 +279,12 @@ def _read_test_umap_predictions(scenario: str, model: str) -> pd.DataFrame:
         usecols=[
             "vti_file_name",
             "dataset_split",
+            "depth",
             *FEM_PERMEABILITY_COLUMNS,
             *prediction_columns,
         ],
     )
+    data = filter_predictions_by_depth(data, path)
     sample_names = data["vti_file_name"]
     if sample_names.isna().any():
         raise ValueError(f"Missing vti_file_name values in {path}.")
@@ -507,6 +525,9 @@ def _plot_test_error_umap(
                 "magma",
             ),
         )
+        prediction_error_limits = _prediction_error_color_limits(
+            scenario_predictions
+        )
         annotation_indices = None
         if row_index == 0:
             annotation_indices = _select_convit_error_annotation_indices(
@@ -537,7 +558,10 @@ def _plot_test_error_umap(
                     colorbar_position.height,
                 )
             )
-            vmin, vmax = _robust_color_limits(values)
+            if column_index == 0:
+                vmin, vmax = _robust_color_limits(values)
+            else:
+                vmin, vmax = prediction_error_limits
             points = axis.scatter(
                 coordinates[:, 0],
                 coordinates[:, 1],

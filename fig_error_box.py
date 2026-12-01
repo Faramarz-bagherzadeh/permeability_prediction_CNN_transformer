@@ -12,6 +12,8 @@ import pandas as pd
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
+from prediction_plot_utils import filter_predictions_by_depth
+
 
 ROOT = Path(__file__).resolve().parent
 SCENARIOS = ("scenario-I", "scenario-II", "scenario-III")
@@ -49,8 +51,14 @@ def _read_errors_by_split(path: Path) -> dict[str, np.ndarray]:
     data = pd.read_excel(
         path,
         sheet_name="Predictions",
-        usecols=["dataset_split", *target_columns, *prediction_columns],
+        usecols=[
+            "dataset_split",
+            "depth",
+            *target_columns,
+            *prediction_columns,
+        ],
     )
+    data = filter_predictions_by_depth(data, path)
     split_names = data["dataset_split"]
     if split_names.isna().any():
         raise ValueError(f"Missing dataset_split values in {path}.")

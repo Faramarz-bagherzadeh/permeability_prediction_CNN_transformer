@@ -8,6 +8,7 @@ from fig_umap import (
     _align_umap_data_to_reference,
     _mean_directional_log_mae,
     _mean_directional_log_permeability,
+    _prediction_error_color_limits,
     _robust_color_limits,
     _select_convit_error_annotation_indices,
     _select_resnet_error_annotation_indices,
@@ -95,6 +96,19 @@ class RobustColorLimitTests(unittest.TestCase):
     def test_rejects_non_finite_color_values(self):
         with self.assertRaisesRegex(ValueError, "non-empty and finite"):
             _robust_color_limits(np.array([1.0, np.nan]))
+
+
+class PredictionErrorColorLimitTests(unittest.TestCase):
+    def test_shares_error_color_limits_across_models_within_scenario(self):
+        scenario_predictions = {
+            "convit3d": np.array([0.0, 1.0, 2.0]),
+            "resnet34_3d": np.array([3.0, 4.0, 5.0]),
+        }
+
+        limits = _prediction_error_color_limits(scenario_predictions)
+        expected = _robust_color_limits(np.array([0, 1, 2, 3, 4, 5]))
+
+        self.assertEqual(limits, expected)
 
 
 class ConvitErrorAnnotationTests(unittest.TestCase):
