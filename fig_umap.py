@@ -1,4 +1,4 @@
-"""Plot feature summaries and a UMAP of microstructure features."""
+"""Plot microstructure-feature UMAPs and test-set permeability errors."""
 
 from pathlib import Path
 
@@ -6,6 +6,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 
+from matplotlib.colors import Normalize
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -16,19 +17,8 @@ SCENARIOS = ("scenario-I", "scenario-II", "scenario-III")
 SPLITS = ("train", "validation", "test")
 SPLIT_LABELS = ("Train", "Validation", "Test")
 SPLIT_COLORS = ("#4C78A8", "#F2CF5B", "#E45756")
-POROSITY_BIN_COUNT = 8
-PNM_PHASE = "ice"
 PREDICTION_MODEL = "convit3d"
 
-SCATTER_FIGSIZE = (12, 4)
-SCATTER_SIZE = 24
-SCATTER_COLOR = "#4C78A8"
-SCATTER_EDGE_COLOR = "black"
-SCATTER_ALPHA = 0.65
-SCATTER_MIN_POROSITY = 0.12
-SCATTER_OUTPUT_FILENAME = "porosity_feature_scatter_scenario-I.png"
-SUMMARY_TABLE_FILENAME = "scenario-I_feature_summary.tex"
-MEAN_TORTUOSITY_COLUMNS = ("tortuosity_x", "tortuosity_y", "tortuosity_z")
 FEM_PERMEABILITY_COLUMNS = (
     "fem_permeability_x_m2",
     "fem_permeability_y_m2",
@@ -47,85 +37,19 @@ UMAP_FEATURES = (
 )
 UMAP_RANDOM_STATE = 42
 UMAP_OUTPUT_FILENAME = "umap_microstructural_features_scenario-I.png"
+UMAP_TEST_ERROR_OUTPUT_FILENAME = "umap_test_errors_scenario-II_III.png"
 UMAP_PANEL_TITLES = (
     "(a) Ground truth",
     "(b) Scenario II",
     "(c) Scenario III",
 )
-
-SCATTER_PANELS = (
-    {
-        "key": "euler_density",
-        "title": "Euler density",
-        "ylabel": "Euler density (cm$^{-3}$)",
-        "columns": ("euler_density_per_cm3",),
-    },
-    {
-        "key": "ssa",
-        "title": "Specific surface area",
-        "ylabel": "SSA (m$^2$/m$^3$)",
-        "columns": ("specific_surface_area_m2_per_m3",),
-    },
-    {
-        "key": "coordination_number",
-        "title": "Coordination number",
-        "ylabel": "Coordination number",
-        "columns": (f"{PNM_PHASE}_PNM_coordination_number",),
-    },
-    {
-        "key": "throat_diameter",
-        "title": "Mean throat diameter",
-        "ylabel": "Mean throat diameter (mm)",
-        "columns": (f"{PNM_PHASE}_PNM_avg_throat_diameter",),
-    },
-    {
-        "key": "number_of_pores",
-        "title": "Number of pores",
-        "ylabel": "Number of pores",
-        "columns": (f"{PNM_PHASE}_PNM_num_pores",),
-    },
-    {
-        "key": "mean_tortuosity",
-        "title": "Mean tortuosity",
-        "ylabel": "Mean tortuosity",
-        "columns": MEAN_TORTUOSITY_COLUMNS,
-    },
-    {
-        "key": "mean_mil",
-        "title": "Mean MIL",
-        "ylabel": "Mean MIL (mm)",
-        "columns": (f"mil_mean_mm_{PNM_PHASE}",),
-    },
-    {
-        "key": "log10mean_fem_permeability",
-        "title": "Log10 mean FEM permeability",
-        "ylabel": "log10(mean FEM permeability)",
-        "columns": FEM_PERMEABILITY_COLUMNS,
-    },
+UMAP_TEST_ERROR_SCENARIOS = ("scenario-II", "scenario-III")
+UMAP_TEST_ERROR_MODELS = (
+    ("convit3d", "ConViT"),
+    ("resnet34_3d", "ResNet-34"),
 )
-
-# Set any limit to None to use the axis' automatic limits.
-SCATTER_AXIS_LIMITS = {
-    "euler_density": {"xlim": None, "ylim": None},
-    "ssa": {"xlim": None, "ylim": None},
-    "coordination_number": {"xlim": None, "ylim": None},
-    "throat_diameter": {"xlim": None, "ylim": None},
-    "number_of_pores": {"xlim": None, "ylim": None},
-    "mean_tortuosity": {"xlim": None, "ylim": (0, 200)},
-    "mean_mil": {"xlim": None, "ylim": None},
-    "log10mean_fem_permeability": {"xlim": None, "ylim": None},
-}
-
-TABLE_ROW_LABELS = {
-    "euler_density": r"Euler density ($\mathrm{cm}^{-3}$)",
-    "ssa": r"Specific surface area ($\mathrm{m}^2/\mathrm{m}^3$)",
-    "coordination_number": "Coordination number",
-    "throat_diameter": "Mean throat diameter (mm)",
-    "number_of_pores": "Number of pores",
-    "mean_tortuosity": "Mean tortuosity",
-    "mean_mil": "Mean MIL (mm)",
-    "log10mean_fem_permeability": r"$\log_{10}$ mean FEM permeability",
-}
+DIRECTIONS = ("x", "y", "z")
+UMAP_COLOR_LIMIT_PERCENTILES = (5, 95)
 
 
 def _prediction_file(scenario: str) -> Path:
@@ -149,84 +73,6 @@ def _prediction_file(scenario: str) -> Path:
         f"{selected_file} is missing: "
         f"{', '.join(str(path) for path in files)}"
     )
-
-
-def _read_predictions(path: Path) -> pd.DataFrame:
-    predictions = pd.read_excel(
-        path,
-        sheet_name="Predictions",
-        usecols=["dataset_split", "porosity"],
-    )
-    split_names = predictions["dataset_split"]
-    if split_names.isna().any():
-        raise ValueError(f"Missing dataset_split values in {path}.")
-
-    predictions["dataset_split"] = (
-        split_names.astype(str).str.strip().str.casefold()
-    )
-    present_splits = set(predictions["dataset_split"])
-    unexpected = sorted(present_splits - set(SPLITS))
-    missing = [split for split in SPLITS if split not in present_splits]
-    if unexpected or missing:
-        raise ValueError(
-            f"Invalid split labels in {path}; "
-            f"missing={missing}, unexpected={unexpected}."
-        )
-
-    porosity = pd.to_numeric(predictions["porosity"], errors="coerce")
-    if not np.isfinite(porosity.to_numpy(dtype=float)).all():
-        raise ValueError(f"Missing or non-finite porosity values in {path}.")
-    predictions["porosity"] = porosity
-    return predictions
-
-
-def _read_scenario_feature_data() -> pd.DataFrame:
-    prediction_path = _prediction_file("scenario-I")
-    columns = ["porosity"]
-    columns.extend(
-        column for panel in SCATTER_PANELS for column in panel["columns"]
-    )
-    columns = list(dict.fromkeys(columns))
-    data = pd.read_excel(
-        prediction_path, sheet_name="Predictions", usecols=columns
-    )
-    data["porosity"] = pd.to_numeric(data["porosity"], errors="coerce")
-    if not np.isfinite(data["porosity"].to_numpy(dtype=float)).all():
-        raise ValueError(
-            f"Missing or non-finite porosity values in {prediction_path}."
-        )
-    data = data[data["porosity"] > SCATTER_MIN_POROSITY].copy()
-    if data.empty:
-        raise ValueError(
-            f"No Scenario-I rows have porosity greater than "
-            f"{SCATTER_MIN_POROSITY}."
-        )
-    return data
-
-
-def _feature_values(
-    data: pd.DataFrame, panel: dict[str, object]
-) -> tuple[np.ndarray, np.ndarray]:
-    values = data.loc[:, panel["columns"]].apply(
-        pd.to_numeric, errors="coerce"
-    ).to_numpy(dtype=float)
-
-    if panel["key"] == "mean_tortuosity":
-        valid_rows = np.isfinite(values).all(axis=1) & (values > 0).all(axis=1)
-        return values[valid_rows].mean(axis=1), valid_rows
-    if panel["key"] == "log10mean_fem_permeability":
-        if not np.isfinite(values).all() or (values <= 0).any():
-            raise ValueError(
-                "FEM permeability values must be finite and positive."
-            )
-        return np.log10(values.mean(axis=1)), np.ones(len(data), dtype=bool)
-    if not np.isfinite(values).all():
-        raise ValueError(
-            f"Missing or non-finite values in feature columns {panel['columns']}."
-        )
-    if panel["key"] == "throat_diameter":
-        return values[:, 0] * 1000, np.ones(len(data), dtype=bool)
-    return values[:, 0], np.ones(len(data), dtype=bool)
 
 
 def _read_umap_data(path: Path) -> pd.DataFrame:
@@ -315,7 +161,129 @@ def _mean_directional_log_permeability(data: pd.DataFrame) -> np.ndarray:
     return np.log10(permeability_values).mean(axis=1)
 
 
-def _plot_feature_umap(scenario_data: dict[str, pd.DataFrame]) -> None:
+def _mean_directional_log_mae(
+    data: pd.DataFrame, prediction_columns: tuple[str, ...]
+) -> np.ndarray:
+    target_values = data.loc[:, FEM_PERMEABILITY_COLUMNS].to_numpy(dtype=float)
+    prediction_values = data.loc[:, prediction_columns].to_numpy(dtype=float)
+    if (
+        not np.isfinite(target_values).all()
+        or not np.isfinite(prediction_values).all()
+        or (target_values <= 0).any()
+        or (prediction_values <= 0).any()
+    ):
+        raise ValueError(
+            "Ground-truth and predicted permeability values must be finite "
+            "and positive to calculate log10 errors."
+        )
+    return np.abs(
+        np.log10(prediction_values) - np.log10(target_values)
+    ).mean(axis=1)
+
+
+def _robust_color_limits(values: np.ndarray) -> tuple[float, float]:
+    if values.size == 0 or not np.isfinite(values).all():
+        raise ValueError("Color values must be non-empty and finite.")
+    lower, upper = np.percentile(values, UMAP_COLOR_LIMIT_PERCENTILES)
+    if lower == upper:
+        lower = float(values.min())
+        upper = float(values.max())
+    if lower == upper:
+        padding = max(abs(float(lower)), 1.0) * np.finfo(float).eps
+        lower -= padding
+        upper += padding
+    return float(lower), float(upper)
+
+
+def _select_convit_error_annotation_indices(
+    coordinates: np.ndarray, errors: np.ndarray
+) -> tuple[int, int]:
+    below_threshold = np.flatnonzero(
+        (coordinates[:, 1] < -5) & (errors < 0.15)
+    )
+    above_threshold = np.flatnonzero(
+        (coordinates[:, 1] < -5) & (errors > 0.3)
+    )
+    if below_threshold.size == 0 or above_threshold.size == 0:
+        raise ValueError(
+            "Scenario-II ConViT test data must include points with UMAP 2 "
+            "< -4 and directional mean MAE log10(k) below 0.15 and above 0.3."
+        )
+    low_error_index = below_threshold[
+        np.argmax(coordinates[below_threshold, 1])
+    ]
+    high_error_index = above_threshold[
+        np.argmax(coordinates[above_threshold, 1])
+    ]
+    return int(low_error_index), int(high_error_index)
+
+
+def _read_test_umap_predictions(scenario: str, model: str) -> pd.DataFrame:
+    path = (
+        ROOT
+        / "checkpoints"
+        / scenario
+        / model
+        / f"{model}_predictions.xlsx"
+    )
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"Missing prediction workbook for {scenario}/{model}: {path}"
+        )
+    prediction_columns = tuple(
+        f"predicted_fem_permeability_{direction}_m2"
+        for direction in DIRECTIONS
+    )
+    data = pd.read_excel(
+        path,
+        sheet_name="Predictions",
+        usecols=[
+            "vti_file_name",
+            "dataset_split",
+            *FEM_PERMEABILITY_COLUMNS,
+            *prediction_columns,
+        ],
+    )
+    sample_names = data["vti_file_name"]
+    if sample_names.isna().any():
+        raise ValueError(f"Missing vti_file_name values in {path}.")
+    data["vti_file_name"] = sample_names.astype(str).str.strip()
+    if (
+        data["vti_file_name"].eq("").any()
+        or data["vti_file_name"].duplicated().any()
+    ):
+        raise ValueError(
+            f"vti_file_name values must be non-empty and unique in {path}."
+        )
+    split_names = data["dataset_split"]
+    if split_names.isna().any():
+        raise ValueError(f"Missing dataset_split values in {path}.")
+    data["dataset_split"] = (
+        split_names.astype(str).str.strip().str.casefold()
+    )
+    unexpected_splits = sorted(set(data["dataset_split"]) - set(SPLITS))
+    if unexpected_splits:
+        raise ValueError(
+            f"Unexpected dataset_split values in {path}: {unexpected_splits}."
+        )
+    data = data.loc[data["dataset_split"] == "test"].copy()
+    if data.empty:
+        raise ValueError(f"No test predictions found in {path}.")
+
+    permeability_columns = (*FEM_PERMEABILITY_COLUMNS, *prediction_columns)
+    for column in permeability_columns:
+        values = pd.to_numeric(data[column], errors="coerce")
+        if not np.isfinite(values.to_numpy(dtype=float)).all():
+            raise ValueError(
+                f"Missing or non-finite values in column {column!r} in {path}."
+            )
+        data[column] = values
+    return data.set_index("vti_file_name")
+
+
+def _plot_feature_umap(
+    scenario_data: dict[str, pd.DataFrame],
+) -> tuple[np.ndarray, np.ndarray]:
     try:
         import umap
         from sklearn.preprocessing import StandardScaler
@@ -411,176 +379,197 @@ def _plot_feature_umap(scenario_data: dict[str, pd.DataFrame]) -> None:
     fig.savefig(output_path, dpi=300, bbox_inches="tight")
     plt.close(fig)
     print(f"Saved UMAP to {output_path}")
+    return reference_sample_names, embedding
 
 
-def _plot_feature_scatter(data: pd.DataFrame) -> None:
-    porosity = data["porosity"].to_numpy(dtype=float)
-    fig, axes = plt.subplots(2, 4, figsize=SCATTER_FIGSIZE)
-    for panel_index, (axis, panel) in enumerate(
-        zip(axes.flat, SCATTER_PANELS)
-    ):
-        y_values, valid_rows = _feature_values(data, panel)
-        x_values = porosity[valid_rows]
-        if panel["key"] == "mean_tortuosity":
-            print(
-                "Mean tortuosity: "
-                f"using {int(valid_rows.sum())} valid rows; "
-                f"excluded {int((~valid_rows).sum())} invalid rows."
-            )
-
-        axis.scatter(
-            x_values,
-            y_values,
-            s=SCATTER_SIZE,
-            c=SCATTER_COLOR,
-            edgecolors=SCATTER_EDGE_COLOR,
-            alpha=SCATTER_ALPHA,
-            linewidths=0.3,
+def _plot_test_error_umap(
+    scenario_data: dict[str, pd.DataFrame],
+    reference_sample_names: np.ndarray,
+    embedding: np.ndarray,
+) -> None:
+    aligned_scenarios = {
+        scenario: _align_umap_data_to_reference(
+            scenario_data[scenario], reference_sample_names, scenario
         )
-        axis.set_title(f"({chr(ord('a') + panel_index)})")
-        axis.set_xlabel("Porosity")
-        axis.set_ylabel(panel["ylabel"])
-        axis.grid(linestyle="--", alpha=0.25)
-        axis.spines[["top", "right"]].set_visible(False)
+        for scenario in UMAP_TEST_ERROR_SCENARIOS
+    }
+    test_data = {}
+    prediction_columns = {
+        model: tuple(
+            f"predicted_fem_permeability_{direction}_m2"
+            for direction in DIRECTIONS
+        )
+        for model, _ in UMAP_TEST_ERROR_MODELS
+    }
 
-        limits = SCATTER_AXIS_LIMITS[panel["key"]]
-        if limits["xlim"] is not None:
-            axis.set_xlim(*limits["xlim"])
-        if limits["ylim"] is not None:
-            axis.set_ylim(*limits["ylim"])
+    for scenario, aligned_data in aligned_scenarios.items():
+        test_rows = aligned_data["dataset_split"].to_numpy() == "test"
+        scenario_test_data = aligned_data.loc[test_rows].copy()
+        if scenario_test_data.empty:
+            raise ValueError(f"No test samples found for {scenario}.")
+        sample_names = scenario_test_data["vti_file_name"].to_numpy()
+        scenario_predictions = {}
+        for model, _ in UMAP_TEST_ERROR_MODELS:
+            predictions = _read_test_umap_predictions(scenario, model)
+            if not predictions.index.difference(sample_names).empty or not pd.Index(
+                sample_names
+            ).difference(predictions.index).empty:
+                raise ValueError(
+                    f"{scenario}/{model} predictions do not match the "
+                    "UMAP test samples."
+                )
+            predictions = predictions.loc[sample_names]
+            if not np.allclose(
+                predictions.loc[:, FEM_PERMEABILITY_COLUMNS].to_numpy(
+                    dtype=float
+                ),
+                scenario_test_data.loc[
+                    :, FEM_PERMEABILITY_COLUMNS
+                ].to_numpy(dtype=float),
+                rtol=1e-12,
+                atol=0,
+            ):
+                raise ValueError(
+                    f"FEM permeability values in {scenario}/{model} do not "
+                    "match the UMAP reference data."
+                )
+            errors = _mean_directional_log_mae(
+                predictions, prediction_columns[model]
+            )
+            scenario_predictions[model] = errors
+        test_data[scenario] = (
+            sample_names,
+            scenario_test_data,
+            scenario_predictions,
+        )
 
-    fig.tight_layout()
-    output_path = ROOT / "figs" / SCATTER_OUTPUT_FILENAME
+    fig, axes = plt.subplots(
+        2,
+        6,
+        figsize=(14, 8),
+        gridspec_kw={"width_ratios": (1, 0.05, 1, 0.05, 1, 0.05)},
+    )
+    fig.subplots_adjust(
+        left=0.07, right=0.98, top=0.89, bottom=0.09, wspace=0.35, hspace=0.32
+    )
+    panel_index = 0
+    for row_index, (scenario, scenario_label) in enumerate(
+        zip(UMAP_TEST_ERROR_SCENARIOS, ("Scenario II", "Scenario III"))
+    ):
+        sample_names, scenario_test_data, scenario_predictions = test_data[
+            scenario
+        ]
+        reference_positions = pd.Index(reference_sample_names).get_indexer(
+            sample_names
+        )
+        if (reference_positions < 0).any():
+            raise ValueError(
+                f"Test samples in {scenario} are missing from the UMAP "
+                "reference embedding."
+            )
+        coordinates = embedding[reference_positions]
+        ground_truth = _mean_directional_log_permeability(scenario_test_data)
+        convit_model, convit_label = UMAP_TEST_ERROR_MODELS[0]
+        resnet_model, resnet_label = UMAP_TEST_ERROR_MODELS[1]
+        panels = (
+            ("FEM (ground truth)", ground_truth, "viridis"),
+            (
+                f"{convit_label} directional mean MAE log10(k)",
+                scenario_predictions[convit_model],
+                "magma",
+            ),
+            (
+                f"{resnet_label} directional mean MAE log10(k)",
+                scenario_predictions[resnet_model],
+                "magma",
+            ),
+        )
+        for column_index, (title, values, colormap) in enumerate(panels):
+            axis = axes[row_index, column_index * 2]
+            colorbar_axis = axes[row_index, column_index * 2 + 1]
+            colorbar_position = colorbar_axis.get_position()
+            colorbar_axis.set_position(
+                (
+                    colorbar_position.x0 - 0.016,
+                    colorbar_position.y0,
+                    colorbar_position.width,
+                    colorbar_position.height,
+                )
+            )
+            vmin, vmax = _robust_color_limits(values)
+            points = axis.scatter(
+                coordinates[:, 0],
+                coordinates[:, 1],
+                c=values,
+                cmap=colormap,
+                norm=Normalize(vmin=vmin, vmax=vmax, clip=True),
+                s=14,
+                alpha=0.85,
+                linewidths=0,
+            )
+            fig.colorbar(points, cax=colorbar_axis)
+            if row_index == 0 and column_index == 1:
+                low_error_index, high_error_index = (
+                    _select_convit_error_annotation_indices(
+                        coordinates, values
+                    )
+                )
+                for point_index, label, color, text_offset in (
+                    (low_error_index, "MAE < 0.15", "blue", (-40, 20)),
+                    (high_error_index, "MAE > 0.30", "red", (35, 20)),
+                ):
+                    axis.annotate(
+                        label,
+                        xy=coordinates[point_index],
+                        xytext=text_offset,
+                        textcoords="offset points",
+                        color=color,
+                        fontsize=8,
+                        fontweight="bold",
+                        arrowprops={
+                            "arrowstyle": "->",
+                            "color": color,
+                            "linewidth": 1.5,
+                        },
+                        bbox={
+                            "boxstyle": "round,pad=0.2",
+                            "facecolor": "white",
+                            "edgecolor": color,
+                            "alpha": 0.85,
+                        },
+                    )
+            axis.set_title(f"({chr(ord('a') + panel_index)}) {title}")
+            axis.set_xlabel("UMAP 1")
+            axis.set_ylabel(
+                f"{scenario_label} test set\nUMAP 2"
+                if column_index == 0
+                else ""
+            )
+            axis.grid(linestyle="--", alpha=0.5, color="black")
+            axis.spines[["top", "right"]].set_visible(False)
+            panel_index += 1
+
+    fig.suptitle(
+        "Scenario II and III test-set permeability on the shared feature UMAP"
+    )
+    output_path = ROOT / "figs" / UMAP_TEST_ERROR_OUTPUT_FILENAME
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, dpi=300, bbox_inches="tight")
     plt.close(fig)
-    print(f"Saved figure to {output_path}")
-
-
-def _latex_summary_table(data: pd.DataFrame) -> str:
-    rows = []
-    for panel in SCATTER_PANELS:
-        values, _ = _feature_values(data, panel)
-        statistics = (
-            float(np.min(values)),
-            float(np.mean(values)),
-            float(np.max(values)),
-            float(np.std(values, ddof=1)),
-        )
-        formatted_statistics = " & ".join(
-            f"{value:.3e}" for value in statistics
-        )
-        rows.append(
-            f"{TABLE_ROW_LABELS[panel['key']]} & {formatted_statistics} \\\\"
-        )
-
-    return "\n".join(
-        [
-            "% Requires \\usepackage{booktabs,siunitx} in the preamble.",
-            r"\begin{table}[htbp]",
-            r"\centering",
-            (
-                r"\caption{Descriptive statistics for Scenario-I samples with "
-                f"porosity greater than {SCATTER_MIN_POROSITY}; mean tortuosity "
-                r"omits rows with invalid or non-positive directional values.}"
-            ),
-            r"\label{tab:scenario-i-feature-statistics}",
-            r"\begin{tabular}{lSSSS}",
-            r"\toprule",
-            r"Feature & {Min} & {Mean} & {Max} & {Std. dev.} \\",
-            r"\midrule",
-            *rows,
-            r"\bottomrule",
-            r"\end{tabular}",
-            r"\end{table}",
-        ]
-    )
-
-
-def _print_latex_summary_table(data: pd.DataFrame) -> None:
-    latex_table = _latex_summary_table(data)
-    output_path = ROOT / "figs" / SUMMARY_TABLE_FILENAME
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(latex_table + "\n", encoding="utf-8")
-    print("\nLaTeX summary table:\n")
-    print(latex_table)
-    print(f"\nSaved LaTeX table to {output_path}")
+    print(f"Saved UMAP test-error figure to {output_path}")
 
 
 def main() -> None:
-    scenario_data = [
-        (scenario, _read_predictions(_prediction_file(scenario)))
-        for scenario in SCENARIOS
-    ]
-    all_porosity = np.concatenate(
-        [data["porosity"].to_numpy(dtype=float) for _, data in scenario_data]
-    )
-    min_porosity = float(all_porosity.min())
-    max_porosity = float(all_porosity.max())
-    if min_porosity == max_porosity:
-        raise ValueError(
-            "Cannot create porosity bins when all values are identical."
-        )
-
-    bin_edges = np.linspace(
-        min_porosity, max_porosity, POROSITY_BIN_COUNT + 1
-    )
-    bin_centers = (bin_edges[:-1] + bin_edges[1:]) / 2
-    bin_width = bin_edges[1] - bin_edges[0]
-    bar_width = bin_width * 0.3
-    offsets = (-bar_width, 0, bar_width)
-    bin_labels = [
-        f"{left:.2f}-{right:.2f}"
-        for left, right in zip(bin_edges[:-1], bin_edges[1:])
-    ]
-
-    fig, axes = plt.subplots(1, 3, figsize=(13, 4), sharey=True)
-    for axis, (scenario, data) in zip(axes, scenario_data):
-        axis.grid(axis="y", linestyle="--", alpha=0.8, color="black")
-        for split, label, color, offset in zip(
-            SPLITS, SPLIT_LABELS, SPLIT_COLORS, offsets
-        ):
-            split_porosity = data.loc[
-                data["dataset_split"] == split, "porosity"
-            ].to_numpy(dtype=float)
-            bin_counts = np.histogram(split_porosity, bins=bin_edges)[0]
-            axis.bar(
-                bin_centers + offset,
-                bin_counts,
-                width=bar_width,
-                color=color,
-                label=label,
-                edgecolor="black",
-            )
-        axis.set_title(scenario[0].upper() + scenario[1:])
-        axis.set_xticks(bin_centers, bin_labels, rotation=45, ha="right")
-        axis.set_xlabel("Porosity range")
-        axis.spines[["top", "right"]].set_visible(False)
-
-    axes[0].set_ylabel("Number of samples per bin")
-    fig.legend(
-        *axes[0].get_legend_handles_labels(),
-        loc="upper center",
-        ncol=len(SPLITS),
-        frameon=False,
-    )
-
-    fig.tight_layout(rect=(0, 0, 1, 0.91))
-    output_dir = ROOT / "figs"
-    output_dir.mkdir(parents=True, exist_ok=True)
-    output_path = output_dir / "train_val_test_split_distribution.png"
-    fig.savefig(output_path, dpi=300, bbox_inches="tight")
-    plt.close(fig)
-    print(f"Saved figure to {output_path}")
-
-    scenario_i_data = _read_scenario_feature_data()
-    _plot_feature_scatter(scenario_i_data)
-    _print_latex_summary_table(scenario_i_data)
     umap_data_by_scenario = {
         scenario: _read_umap_data(_prediction_file(scenario))
         for scenario in SCENARIOS
     }
-    _plot_feature_umap(umap_data_by_scenario)
+    reference_sample_names, embedding = _plot_feature_umap(
+        umap_data_by_scenario
+    )
+    _plot_test_error_umap(
+        umap_data_by_scenario, reference_sample_names, embedding
+    )
 
 
 if __name__ == "__main__":

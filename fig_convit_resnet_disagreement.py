@@ -149,14 +149,6 @@ def _scenario_prediction_difference(scenario: str) -> pd.DataFrame:
 
 
 def _plot(prediction_differences: dict[str, pd.DataFrame]) -> None:
-    color_limit = max(
-        float(data["prediction_difference"].max())
-        for data in prediction_differences.values()
-    )
-    if color_limit == 0:
-        color_limit = 1e-12
-    norm = matplotlib.colors.Normalize(vmin=0, vmax=color_limit)
-
     fig = plt.figure(figsize=FIGSIZE, constrained_layout=True)
     grid = fig.add_gridspec(
         nrows=len(FEATURE_PANELS),
@@ -166,6 +158,14 @@ def _plot(prediction_differences: dict[str, pd.DataFrame]) -> None:
 
     for scenario_index, scenario in enumerate(SCENARIOS):
         data = prediction_differences[scenario]
+        color_values = data["prediction_difference"].to_numpy(dtype=float)
+        color_min, color_max = np.quantile(color_values, (0.05, 0.95))
+        if color_min == color_max:
+            color_max = color_min + max(abs(color_min), 1.0) * 1e-12
+        norm = matplotlib.colors.Normalize(
+            vmin=float(color_min), vmax=float(color_max), clip=True
+        )
+
         for feature_index, (feature, ylabel) in enumerate(FEATURE_PANELS):
             axis = fig.add_subplot(grid[feature_index, 2 * scenario_index])
             scatter = axis.scatter(
@@ -182,14 +182,21 @@ def _plot(prediction_differences: dict[str, pd.DataFrame]) -> None:
             axis.set_ylabel(ylabel)
             axis.grid(linestyle=":", alpha=0.4)
             axis.spines[["top", "right"]].set_visible(False)
-            if feature_index == 0:
-                axis.set_title(SCENARIO_LABELS[scenario_index])
+            panel_label = chr(
+                ord("a") + feature_index * len(SCENARIOS) + scenario_index
+            )
+            axis.set_title(
+                f"({panel_label}) {SCENARIO_LABELS[scenario_index]}"
+            )
             if feature_index == len(FEATURE_PANELS) - 1:
                 axis.set_xlabel("Porosity")
 
         colorbar_axis = fig.add_subplot(grid[:, 2 * scenario_index + 1])
         colorbar = fig.colorbar(scatter, cax=colorbar_axis)
-        colorbar.set_label("Mean directional |Δ log$_{10} K$|")
+        colorbar.set_label(
+            "Mean directional |Δ log$_{10} K$| "
+            "(5th–95th percentile scale)"
+        )
 
     fig.suptitle(
         "Test-set disagreement between ConViT and ResNet-34 predictions",

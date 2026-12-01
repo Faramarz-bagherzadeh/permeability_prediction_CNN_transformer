@@ -6,7 +6,10 @@ import pandas as pd
 from fig_umap import (
     FEM_PERMEABILITY_COLUMNS,
     _align_umap_data_to_reference,
+    _mean_directional_log_mae,
     _mean_directional_log_permeability,
+    _robust_color_limits,
+    _select_convit_error_annotation_indices,
 )
 
 
@@ -35,6 +38,84 @@ class MeanDirectionalLogPermeabilityTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "finite and positive"):
             _mean_directional_log_permeability(data)
+
+
+class MeanDirectionalLogMaeTests(unittest.TestCase):
+    def test_averages_absolute_log10_error_across_directions(self):
+        prediction_columns = (
+            "predicted_fem_permeability_x_m2",
+            "predicted_fem_permeability_y_m2",
+            "predicted_fem_permeability_z_m2",
+        )
+        data = pd.DataFrame(
+            {
+                FEM_PERMEABILITY_COLUMNS[0]: [1e-6],
+                FEM_PERMEABILITY_COLUMNS[1]: [1e-8],
+                FEM_PERMEABILITY_COLUMNS[2]: [1e-10],
+                prediction_columns[0]: [1e-5],
+                prediction_columns[1]: [1e-10],
+                prediction_columns[2]: [1e-10],
+            }
+        )
+
+        result = _mean_directional_log_mae(data, prediction_columns)
+
+        np.testing.assert_allclose(result, [1.0])
+
+    def test_rejects_non_positive_prediction_values(self):
+        prediction_columns = (
+            "predicted_fem_permeability_x_m2",
+            "predicted_fem_permeability_y_m2",
+            "predicted_fem_permeability_z_m2",
+        )
+        data = pd.DataFrame(
+            {
+                FEM_PERMEABILITY_COLUMNS[0]: [1e-6],
+                FEM_PERMEABILITY_COLUMNS[1]: [1e-8],
+                FEM_PERMEABILITY_COLUMNS[2]: [1e-10],
+                prediction_columns[0]: [1e-5],
+                prediction_columns[1]: [0.0],
+                prediction_columns[2]: [1e-10],
+            }
+        )
+
+        with self.assertRaisesRegex(ValueError, "finite and positive"):
+            _mean_directional_log_mae(data, prediction_columns)
+
+
+class RobustColorLimitTests(unittest.TestCase):
+    def test_uses_fifth_and_ninety_fifth_percentiles(self):
+        values = np.arange(100, dtype=float)
+
+        limits = _robust_color_limits(values)
+
+        np.testing.assert_allclose(limits, np.percentile(values, [5, 95]))
+
+    def test_rejects_non_finite_color_values(self):
+        with self.assertRaisesRegex(ValueError, "non-empty and finite"):
+            _robust_color_limits(np.array([1.0, np.nan]))
+
+
+class ConvitErrorAnnotationTests(unittest.TestCase):
+    def test_selects_scenario_ii_points_matching_both_thresholds(self):
+        coordinates = np.array(
+            [[1.0, -4.5], [2.0, -4.1], [3.0, -5.0], [4.0, -3.9]]
+        )
+        errors = np.array([0.1, 0.12, 0.32, 0.4])
+
+        low_error_index, high_error_index = (
+            _select_convit_error_annotation_indices(coordinates, errors)
+        )
+
+        self.assertEqual(low_error_index, 1)
+        self.assertEqual(high_error_index, 2)
+
+    def test_rejects_missing_threshold_candidates(self):
+        coordinates = np.array([[1.0, -4.5], [2.0, -3.9]])
+        errors = np.array([0.1, 0.4])
+
+        with self.assertRaisesRegex(ValueError, "must include points"):
+            _select_convit_error_annotation_indices(coordinates, errors)
 
 
 class UmapScenarioAlignmentTests(unittest.TestCase):

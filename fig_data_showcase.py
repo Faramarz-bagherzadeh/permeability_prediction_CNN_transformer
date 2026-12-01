@@ -11,8 +11,9 @@ import numpy as np
 import pandas as pd
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parent
 SCENARIOS = ("scenario-I", "scenario-II", "scenario-III")
+PREDICTION_MODEL = "convit3d"
 SPLITS = ("train", "validation", "test")
 SPLIT_LABELS = ("Train", "Validation", "Test")
 SPLIT_COLORS = ("#4C78A8", "#F2CF5B", "#E45756")
@@ -93,7 +94,7 @@ SCATTER_AXIS_LIMITS = {
     "throat_diameter": {"xlim": None, "ylim": None},
     "number_of_pores": {"xlim": None, "ylim": None},
     "mean_tortuosity": {"xlim": None, "ylim": (0, 200)},
-    "mean_mil": {"xlim": None, "ylim": None},
+    "mean_mil": {"xlim": None, "ylim": (0, 6)},
     "log10mean_fem_permeability": {"xlim": None, "ylim": None},
 }
 
@@ -110,18 +111,19 @@ TABLE_ROW_LABELS = {
 
 
 def _prediction_file(scenario: str) -> Path:
-    scenario_dir = ROOT / "checkpoints" / scenario
-    files = sorted(scenario_dir.rglob("*_predictions.xlsx"))
-    if not files:
+    prediction_path = (
+        ROOT
+        / "checkpoints"
+        / scenario
+        / PREDICTION_MODEL
+        / f"{PREDICTION_MODEL}_predictions.xlsx"
+    )
+    if not prediction_path.is_file():
         raise FileNotFoundError(
-            f"No *_predictions.xlsx workbook found under {scenario_dir}."
+            f"Missing {PREDICTION_MODEL} prediction workbook for "
+            f"{scenario}: {prediction_path}"
         )
-    if len(files) > 1:
-        raise ValueError(
-            f"Found multiple prediction workbooks for {scenario}: "
-            f"{', '.join(str(path) for path in files)}"
-        )
-    return files[0]
+    return prediction_path
 
 
 def _read_predictions(path: Path) -> pd.DataFrame:
@@ -223,7 +225,7 @@ def _plot_feature_scatter(data: pd.DataFrame) -> None:
         axis.set_title(f"({chr(ord('a') + panel_index)})")
         axis.set_xlabel("Porosity")
         axis.set_ylabel(panel["ylabel"])
-        axis.grid(linestyle="--", alpha=0.25)
+        axis.grid(linestyle="--", alpha=0.3, color="black")
         axis.spines[["top", "right"]].set_visible(False)
 
         limits = SCATTER_AXIS_LIMITS[panel["key"]]
