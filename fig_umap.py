@@ -202,18 +202,41 @@ def _select_convit_error_annotation_indices(
         (coordinates[:, 1] < -5) & (errors < 0.15)
     )
     above_threshold = np.flatnonzero(
-        (coordinates[:, 1] < -5) & (errors > 0.3)
+        (coordinates[:, 1] < -5.5) & (errors > 0.4)
     )
     if below_threshold.size == 0 or above_threshold.size == 0:
         raise ValueError(
             "Scenario-II ConViT test data must include points with UMAP 2 "
-            "< -4 and directional mean MAE log10(k) below 0.15 and above 0.3."
+            "< -5 and directional mean MAE log10(k) below 0.15 and above 0.4."
         )
     low_error_index = below_threshold[
         np.argmax(coordinates[below_threshold, 1])
     ]
     high_error_index = above_threshold[
         np.argmax(coordinates[above_threshold, 1])
+    ]
+    return int(low_error_index), int(high_error_index)
+
+
+def _select_resnet_error_annotation_indices(
+    coordinates: np.ndarray, errors: np.ndarray
+) -> tuple[int, int]:
+    below_threshold = np.flatnonzero(
+        (coordinates[:, 0] < -8) & (errors < 0.3)
+    )
+    above_threshold = np.flatnonzero(
+        (coordinates[:, 0] < -7) & (errors > 0.5)
+    )
+    if below_threshold.size == 0 or above_threshold.size == 0:
+        raise ValueError(
+            "Scenario-III ResNet-34 test data must include points with UMAP 1 "
+            "< -8 with MAE below 0.3, and UMAP 1 < -7 with MAE above 0.5."
+        )
+    low_error_index = below_threshold[
+        np.argmax(coordinates[below_threshold, 0])
+    ]
+    high_error_index = above_threshold[
+        np.argmax(coordinates[above_threshold, 0])
     ]
     return int(low_error_index), int(high_error_index)
 
@@ -484,6 +507,24 @@ def _plot_test_error_umap(
                 "magma",
             ),
         )
+        annotation_indices = None
+        if row_index == 0:
+            annotation_indices = _select_convit_error_annotation_indices(
+                coordinates, scenario_predictions[convit_model]
+            )
+        elif row_index == 1:
+            annotation_indices = _select_resnet_error_annotation_indices(
+                coordinates, scenario_predictions[resnet_model]
+            )
+        if annotation_indices is not None:
+            convit_errors = scenario_predictions[convit_model]
+            for point_index, color in zip(annotation_indices, ("blue", "red")):
+                print(
+                    f"{scenario_label} {color} arrow: "
+                    f"image={sample_names[point_index]}, "
+                    f"ConViT directional mean MAE log10(k)="
+                    f"{convit_errors[point_index]:.4f}"
+                )
         for column_index, (title, values, colormap) in enumerate(panels):
             axis = axes[row_index, column_index * 2]
             colorbar_axis = axes[row_index, column_index * 2 + 1]
@@ -508,18 +549,13 @@ def _plot_test_error_umap(
                 linewidths=0,
             )
             fig.colorbar(points, cax=colorbar_axis)
-            if row_index == 0 and column_index == 1:
-                low_error_index, high_error_index = (
-                    _select_convit_error_annotation_indices(
-                        coordinates, values
-                    )
-                )
-                for point_index, label, color, text_offset in (
-                    (low_error_index, "MAE < 0.15", "blue", (-40, 20)),
-                    (high_error_index, "MAE > 0.30", "red", (35, 20)),
+            if annotation_indices is not None and column_index in (1, 2):
+                for point_index, color, text_offset in (
+                    (annotation_indices[0], "blue", (40, 30)),
+                    (annotation_indices[1], "red", (40, 10)),
                 ):
                     axis.annotate(
-                        label,
+                        f"MAE = {values[point_index]:.4f}",
                         xy=coordinates[point_index],
                         xytext=text_offset,
                         textcoords="offset points",

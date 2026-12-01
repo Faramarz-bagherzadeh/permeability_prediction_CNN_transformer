@@ -10,6 +10,7 @@ from fig_umap import (
     _mean_directional_log_permeability,
     _robust_color_limits,
     _select_convit_error_annotation_indices,
+    _select_resnet_error_annotation_indices,
 )
 
 
@@ -99,9 +100,9 @@ class RobustColorLimitTests(unittest.TestCase):
 class ConvitErrorAnnotationTests(unittest.TestCase):
     def test_selects_scenario_ii_points_matching_both_thresholds(self):
         coordinates = np.array(
-            [[1.0, -4.5], [2.0, -4.1], [3.0, -5.0], [4.0, -3.9]]
+            [[1.0, -5.5], [2.0, -5.1], [3.0, -5.8], [4.0, -4.9]]
         )
-        errors = np.array([0.1, 0.12, 0.32, 0.4])
+        errors = np.array([0.1, 0.12, 0.45, 0.4])
 
         low_error_index, high_error_index = (
             _select_convit_error_annotation_indices(coordinates, errors)
@@ -111,11 +112,33 @@ class ConvitErrorAnnotationTests(unittest.TestCase):
         self.assertEqual(high_error_index, 2)
 
     def test_rejects_missing_threshold_candidates(self):
-        coordinates = np.array([[1.0, -4.5], [2.0, -3.9]])
+        coordinates = np.array([[1.0, -5.5], [2.0, -4.9]])
         errors = np.array([0.1, 0.4])
 
         with self.assertRaisesRegex(ValueError, "must include points"):
             _select_convit_error_annotation_indices(coordinates, errors)
+
+
+class ResnetErrorAnnotationTests(unittest.TestCase):
+    def test_selects_scenario_iii_points_matching_both_thresholds(self):
+        coordinates = np.array(
+            [[-8.5, 0.0], [-8.1, 1.0], [-8.8, 2.0], [-7.9, 3.0]]
+        )
+        errors = np.array([0.2, 0.25, 0.6, 0.7])
+
+        low_error_index, high_error_index = (
+            _select_resnet_error_annotation_indices(coordinates, errors)
+        )
+
+        self.assertEqual(low_error_index, 1)
+        self.assertEqual(high_error_index, 3)
+
+    def test_rejects_missing_threshold_candidates(self):
+        coordinates = np.array([[-8.5, 0.0], [-6.9, 3.0]])
+        errors = np.array([0.2, 0.6])
+
+        with self.assertRaisesRegex(ValueError, "must include points"):
+            _select_resnet_error_annotation_indices(coordinates, errors)
 
 
 class UmapScenarioAlignmentTests(unittest.TestCase):
